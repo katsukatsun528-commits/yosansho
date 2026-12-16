@@ -60,6 +60,9 @@ h3{font-size:15px;margin:16px 0 6px}
 .c-wide{grid-column:1/-1}
 .out{min-height:44px;display:flex;align-items:center;justify-content:flex-end;font-weight:700;background:var(--soft);border-radius:8px;padding:0 10px}
 .tw{overflow-x:auto}
+.qs{margin-top:6px;padding-top:4px;border-top:1px dashed var(--line)}
+.qrow{display:flex;gap:6px;margin-bottom:6px;align-items:center}
+.qrow input{min-width:0}.qrow input[data-qv]{flex:2 1 120px}.qrow input[data-qa]{flex:1 1 90px}
 table.tt{border-collapse:collapse;width:100%;font-size:14px}
 table.tt th,table.tt td{border:1px solid var(--line);padding:6px 8px;text-align:right;white-space:nowrap}
 table.tt th{background:var(--soft);text-align:center}
@@ -124,10 +127,10 @@ function zipStore(files){
   var all=out.concat(cen,[new Uint8Array(end)]),tot=0;all.forEach(function(a){tot+=a.length});
   var res=new Uint8Array(tot),p=0;all.forEach(function(a){res.set(a,p);p+=a.length});return res;
 }
-// b: 予算書, c: calc結果, rate: 消費税率(%), fmtD: 日付整形関数
-function buildXlsx(b,c,rate,fmtD){
-  var nV=b.vendors.length,nI=Math.max(b.items.length,1);
-  var cFin=7+nV,cFv=8+nV,last=cFv,cells={},merges=[],rowH={};
+// b: 予算書, c: calc結果, fmtD: 日付整形関数
+function buildXlsx(b,c,fmtD){
+  var nS=c.slots,nI=Math.max(b.items.length,1);
+  var cFin=7+2*nS,cFv=8+2*nS,last=cFv,cells={},merges=[],rowH={};
   var S_TITLE=1,S_LABEL=2,S_TEXT=3,S_NUM=4,S_HEAD=5,S_TL=6,S_TN=7,S_CTR=8,S_QTY=9;
   function put(r,col,v,s,f){cells[r+','+col]={r:r,c:col,v:v,s:s,f:f}}
   function merge(r1,c1,r2,c2,s){merges.push([r1,c1,r2,c2,s])}
@@ -138,37 +141,31 @@ function buildXlsx(b,c,rate,fmtD){
   put(4,1,'備考',S_LABEL);put(4,2,b.memo||'',S_TEXT);merge(4,2,4,last,S_TEXT);
   rowH[4]=Math.max(30,17*String(b.memo||'').split('\n').length);
   ['工事分類','内容','数量','単位','単価','金額概算'].forEach(function(t,i){put(6,i+1,t,S_HEAD);merge(6,i+1,7,i+1,S_HEAD)});
-  if(nV>0){put(6,7,'見積金額（業者名）',S_HEAD);merge(6,7,6,6+nV,S_HEAD);
-    b.vendors.forEach(function(v,i){put(7,7+i,v.name||'',S_HEAD)})}
+  put(6,7,'見積金額',S_HEAD);merge(6,7,6,6+2*nS,S_HEAD);
+  for(var k=0;k<nS;k++){put(7,7+2*k,'業者名',S_HEAD);put(7,8+2*k,'金額',S_HEAD)}
   put(6,cFin,'最終金額',S_HEAD);merge(6,cFin,6,cFv,S_HEAD);put(7,cFin,'金額',S_HEAD);put(7,cFv,'業者名',S_HEAD);
   rowH[6]=22;rowH[7]=22;
   var R0=8,rEnd=R0+nI-1;
   for(var i=0;i<nI;i++){
     var r=R0+i,it=b.items[i],row=c.rows[i];
     if(!it){put(r,1,'',S_TEXT);put(r,2,'',S_TEXT);put(r,3,'',S_QTY);put(r,4,'',S_CTR);put(r,5,'',S_NUM);put(r,6,'',S_NUM);
-      for(var k=0;k<nV;k++)put(r,7+k,'',S_NUM);put(r,cFin,'',S_NUM);put(r,cFv,'',S_TEXT);continue}
+      for(var k1=0;k1<nS;k1++){put(r,7+2*k1,'',S_TEXT);put(r,8+2*k1,'',S_NUM)}put(r,cFin,'',S_NUM);put(r,cFv,'',S_TEXT);continue}
     put(r,1,it.cat||'',S_TEXT);put(r,2,it.detail||'',S_TEXT);
     var q=Number(it.qty),p=Number(it.price);
     put(r,3,(it.qty!==''&&it.qty!=null&&isFinite(q))?q:'',S_QTY);
     put(r,4,it.unit||'',S_CTR);
     put(r,5,(it.price!==''&&it.price!=null&&isFinite(p))?p:'',S_NUM);
     if(row.est!=null)put(r,6,row.est,S_NUM,'ROUND(C'+r+'*E'+r+',0)');else put(r,6,'',S_NUM);
-    for(var k2=0;k2<nV;k2++)put(r,7+k2,row.quotes[k2]!=null?row.quotes[k2]:'',S_NUM);
+    for(var k2=0;k2<nS;k2++){var qq=(it.quotes||[])[k2];put(r,7+2*k2,qq?(qq.vendor||''):'',S_TEXT);put(r,8+2*k2,row.quotes[k2]!=null?row.quotes[k2]:'',S_NUM)}
     put(r,cFin,row.final!=null?row.final:'',S_NUM);put(r,cFv,it.fvendor||'',S_TEXT);
   }
-  var rs=rEnd+1,rt=null,rg;
-  var cols=[6];for(var k3=0;k3<nV;k3++)cols.push(7+k3);cols.push(cFin);
-  function arr(o){return [o.est].concat(o.quotes,[o.final])}
-  put(rs,1,'小計',S_TL);merge(rs,1,rs,5,S_TL);
-  var sub=arr(c.sub),tax=arr(c.tax),tot=arr(c.total);
-  cols.forEach(function(col,i){var L=colL(col);put(rs,col,sub[i],S_TN,'SUM('+L+R0+':'+L+rEnd+')')});
-  put(rs,cFv,'',S_TL);
-  if(b.tax){rt=rs+1;rg=rs+2;
-    put(rt,1,'消費税（'+rate+'%）',S_TL);merge(rt,1,rt,5,S_TL);
-    cols.forEach(function(col,i){var L=colL(col);put(rt,col,tax[i],S_TN,'ROUNDDOWN('+L+rs+'*'+(rate/100)+',0)')});put(rt,cFv,'',S_TL);
-  }else rg=rs+1;
-  put(rg,1,b.tax?'総額（税込）':'総額',S_TL);merge(rg,1,rg,5,S_TL);
-  cols.forEach(function(col,i){var L=colL(col);put(rg,col,tot[i],S_TN,rt?(L+rs+'+'+L+rt):(L+rs))});put(rg,cFv,'',S_TL);
+  var rs=rEnd+1,rg=rs+1;
+  [[rs,'小計'],[rg,'総額']].forEach(function(t,ti){
+    var rr=t[0];put(rr,1,t[1],S_TL);merge(rr,1,rr,5,S_TL);
+    put(rr,6,c.sub.est,S_TN,ti===0?'SUM(F'+R0+':F'+rEnd+')':'F'+rs);
+    for(var k3=0;k3<nS;k3++){put(rr,7+2*k3,'',S_TL);put(rr,8+2*k3,'',S_TL)}
+    var L=colL(cFin);put(rr,cFin,c.sub.final,S_TN,ti===0?'SUM('+L+R0+':'+L+rEnd+')':L+rs);put(rr,cFv,'',S_TL);
+  });
   rowH[rg]=24;
   merges.forEach(function(m){for(var r=m[0];r<=m[2];r++)for(var cc=m[1];cc<=m[3];cc++){if(!cells[r+','+cc])put(r,cc,'',m[4])}});
   var rows={};Object.keys(cells).forEach(function(k){var x=cells[k];(rows[x.r]=rows[x.r]||[]).push(x)});
@@ -184,7 +181,7 @@ function buildXlsx(b,c,rate,fmtD){
     });
     xml+='</row>';
   });
-  var widths=[16,30,8,7,12,14];for(var k4=0;k4<nV;k4++)widths.push(14);widths.push(14,16);
+  var widths=[16,30,8,7,12,14];for(var k4=0;k4<nS;k4++){widths.push(16);widths.push(14)}widths.push(14,16);
   var colsXml='<cols>'+widths.map(function(w,i){return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>'}).join('')+'</cols>';
   var mg='<mergeCells count="'+merges.length+'">'+merges.map(function(m){return '<mergeCell ref="'+colL(m[1])+m[0]+':'+colL(m[3])+m[2]+'"/>'}).join('')+'</mergeCells>';
   var NS='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
@@ -223,15 +220,13 @@ function buildXlsx(b,c,rate,fmtD){
 
 //==CALC-START
 function num(v){if(v===''||v==null)return null;var n=Number(v);return isFinite(n)?n:null}
-function calc(b,rate){
+function calc(b){
   var rows=b.items.map(function(it){var q=num(it.qty),p=num(it.price);
-    return {est:(q!=null&&p!=null)?Math.round(q*p):null,quotes:b.vendors.map(function(v){return num((it.est||{})[v.id])}),final:num(it.final)}});
+    return {est:(q!=null&&p!=null)?Math.round(q*p):null,quotes:(it.quotes||[]).map(function(x){return num(x.amount)}),final:num(it.final)}});
   var sum=function(a){return a.reduce(function(s,x){return s+(x||0)},0)};
-  var sub={est:sum(rows.map(function(r){return r.est})),quotes:b.vendors.map(function(v,i){return sum(rows.map(function(r){return r.quotes[i]}))}),final:sum(rows.map(function(r){return r.final}))};
-  var k=b.tax?rate/100:0;
-  var tax={est:Math.floor(sub.est*k),quotes:sub.quotes.map(function(x){return Math.floor(x*k)}),final:Math.floor(sub.final*k)};
-  var total={est:sub.est+tax.est,quotes:sub.quotes.map(function(x,i){return x+tax.quotes[i]}),final:sub.final+tax.final};
-  return {rows:rows,sub:sub,tax:tax,total:total};
+  var slots=1;rows.forEach(function(r){if(r.quotes.length>slots)slots=r.quotes.length});
+  var sub={est:sum(rows.map(function(r){return r.est})),final:sum(rows.map(function(r){return r.final}))};
+  return {rows:rows,slots:slots,sub:sub,total:{est:sub.est,final:sub.final}};
 }
 //==CALC-END
 </script>
@@ -239,7 +234,7 @@ function calc(b,rate){
 <script>
 (function(){
 'use strict';
-var VER='v1.0',VDATE='2026-12-17',SAMPLE=false;
+var VER='v1.1',VDATE='2026-12-17',SAMPLE=false;
 var DEF_CATS=['仮設工事','解体工事','電気設備工事','空調・換気設備工事','給排水設備工事','内装工事','外装工事','看板・サイン工事','設備・備品','諸経費'];
 var UNITS=['式','m²','m','箇所','台','個','本','枚','人工'];
 var S={settings:{theme:'white',cats:DEF_CATS.slice(),taxRate:10,tax:false},budgets:[]};
@@ -270,8 +265,12 @@ function touch(){var b=cur();if(b)b.updated=new Date().toISOString();persist()}
 function cur(){return S.budgets.find(function(b){return b.id===curId})}
 function rate(){return S.settings.taxRate}
 function newBudget(){return {id:uid(),target:'',title:'',date:today(),memo:'',tax:false,
-  vendors:[{id:uid(),name:'A社'},{id:uid(),name:'B社'}],items:[newItem()],created:new Date().toISOString(),updated:new Date().toISOString()}}
-function newItem(){return {id:uid(),cat:S.settings.cats[0]||'未分類',detail:'',qty:'',unit:'式',price:'',est:{},final:'',fvendor:''}}
+  items:[newItem()],created:new Date().toISOString(),updated:new Date().toISOString()}}
+function newItem(){return {id:uid(),cat:S.settings.cats[0]||'未分類',detail:'',qty:'',unit:'式',price:'',quotes:[{id:uid(),vendor:'',amount:''}],final:'',fvendor:''}}
+function migrate(b){
+  if(b.vendors){var vs=b.vendors;b.items.forEach(function(it){var qs=[];vs.forEach(function(v){var a=(it.est||{})[v.id];if(a!==undefined&&a!==null&&a!=='')qs.push({id:uid(),vendor:v.name||'',amount:a})});it.quotes=qs});delete b.vendors}
+  b.items.forEach(function(it){if(!it.quotes)it.quotes=[];delete it.est});b.tax=false;
+}
 function status(b){var f=b.items.filter(function(i){return num(i.final)!=null}).length;if(b.items.length&&f===b.items.length)return ['最終確定','ok'];return ['入力中','wip']}
 
 /* ---------- 画面部品 ---------- */
@@ -297,7 +296,7 @@ function renderList(){
   var h='<input id="q" type="search" placeholder="店舗名・工事内容で探す" value="'+esc(query)+'" style="margin-bottom:10px">';
   if(!list.length)h+='<div class="empty">'+(S.budgets.length?'見つかりません':'予算書がありません<br>右下の「＋」で作成します')+'</div>';
   list.forEach(function(b){
-    var c=calc(b,rate()),st=status(b),hasF=b.items.some(function(i){return num(i.final)!=null});
+    var c=calc(b),st=status(b),hasF=b.items.some(function(i){return num(i.final)!=null});
     h+='<button class="card li" data-act="open" data-id="'+b.id+'"><div class="r1"><span>'+esc(b.target||'（店舗名なし）')+'</span><span>'+shortDate(b.date)+'</span></div><div class="r2">'+esc(b.title||'（工事内容なし）')+'</div><div class="r3"><span>概算 '+money(c.total.est||null)+(hasF?' ／ 最終 '+money(c.total.final):'')+'</span><span class="st '+st[1]+'">'+st[0]+'</span></div></button>';
   });
   $('#main').innerHTML=h;
@@ -307,12 +306,8 @@ function renderList(){
 /* ---------- 編集 ---------- */
 function usedTargets(){var m={};S.budgets.forEach(function(b){if(b.target)m[b.target]=(m[b.target]||0)+1});return Object.keys(m).sort(function(a,b){return m[b]-m[a]}).slice(0,8)}
 function totalsHTML(b,c){
-  var h='<table class="tt"><tr><th></th><th>金額概算</th>'+b.vendors.map(function(v){return '<th data-vl="'+v.id+'">'+esc(v.name||'業者')+'</th>'}).join('')+'<th>最終金額</th></tr>';
-  function row(lbl,o,cls){return '<tr class="'+(cls||'')+'"><td>'+lbl+'</td><td>'+money(o.est)+'</td>'+o.quotes.map(function(x){return '<td>'+money(x)}).join('')+'<td>'+money(o.final)+'</td></tr>'}
-  h+=row('小計',c.sub);
-  if(b.tax)h+=row('消費税 '+rate()+'%',c.tax);
-  h+=row(b.tax?'総額（税込）':'総額',c.total,'tot');
-  return h+'</table>';
+  function row(lbl,o,cls){return '<tr class="'+(cls||'')+'"><td>'+lbl+'</td><td>'+money(o.est)+'</td><td>'+money(o.final)+'</td></tr>'}
+  return '<table class="tt"><tr><th></th><th>金額概算</th><th>最終金額</th></tr>'+row('小計',c.sub)+row('総額',c.total,'tot')+'</table><div class="note" style="margin-top:6px">見積は業者が項目ごとに違うため、見積の合計は出しません。</div>';
 }
 function itemHTML(it,i,b,c){
   var cats=S.settings.cats.slice();if(it.cat&&cats.indexOf(it.cat)<0)cats.push(it.cat);if(cats.indexOf('未分類')<0)cats.push('未分類');
@@ -323,28 +318,25 @@ function itemHTML(it,i,b,c){
   '<div><label>単位</label><input data-f="unit" list="dl-unit" value="'+esc(it.unit)+'"></div>'+
   '<div><label>単価（円）</label><input type="number" inputmode="numeric" step="any" data-f="price" value="'+esc(it.price)+'"></div>'+
   '<div><label>金額概算</label><div class="out est-out">'+money(r.est)+'</div></div></div>'+
-  '<div class="g q">'+b.vendors.map(function(v){return '<div><label>見積 <span data-vl="'+v.id+'">'+esc(v.name||'業者')+'</span></label><input type="number" inputmode="numeric" step="any" data-q="'+v.id+'" value="'+esc((it.est||{})[v.id]==null?'':it.est[v.id])+'"></div>'}).join('')+
-  '<div><label>最終金額（円）</label><input type="number" inputmode="numeric" step="any" data-f="final" value="'+esc(it.final)+'"></div>'+
+  '<div class="qs"><label>見積（業者名と金額。複数登録できます）</label>'+(it.quotes||[]).map(function(q){return '<div class="qrow" data-qid="'+q.id+'"><input data-qv list="dl-vendors" value="'+esc(q.vendor)+'" placeholder="業者名"><input type="number" inputmode="numeric" step="any" data-qa value="'+esc(q.amount)+'" placeholder="金額（円）"><button class="ib" data-act="toFinal">最終へ</button><button class="ib del" data-act="delQuote" aria-label="見積を削除">×</button></div>'}).join('')+'<button class="btn" data-act="addQuote" style="width:100%">＋ 見積を追加</button></div>'+
+  '<div class="g q"><div><label>最終金額（円）</label><input type="number" inputmode="numeric" step="any" data-f="final" value="'+esc(it.final)+'"></div>'+
   '<div><label>最終 業者名</label><input data-f="fvendor" list="dl-vendors" value="'+esc(it.fvendor)+'"></div></div></div>';
 }
+function usedVendors(){var m={};S.budgets.forEach(function(b){b.items.forEach(function(it){(it.quotes||[]).forEach(function(q){if(q.vendor)m[q.vendor]=(m[q.vendor]||0)+1});if(it.fvendor)m[it.fvendor]=(m[it.fvendor]||0)+1})});return Object.keys(m).sort(function(a,b){return m[b]-m[a]})}
 function fillLists(){
-  var b=cur();
   $('#dl-unit').innerHTML=UNITS.map(function(u){return '<option value="'+esc(u)+'">'}).join('');
-  $('#dl-vendors').innerHTML=b?b.vendors.filter(function(v){return v.name}).map(function(v){return '<option value="'+esc(v.name)+'">'}).join(''):'';
+  $('#dl-vendors').innerHTML=usedVendors().map(function(v){return '<option value="'+esc(v)+'">'}).join('');
   $('#dl-target').innerHTML=usedTargets().map(function(t){return '<option value="'+esc(t)+'">'}).join('');
 }
 function renderEdit(){
   var b=cur();if(!b){go('list');return}
-  var c=calc(b,rate());
+  var c=calc(b);
   var h='<div class="card"><label style="margin-top:0">店舗名</label><input data-k="target" list="dl-target" value="'+esc(b.target)+'" placeholder="例：○○店">'+
    '<div class="chips">'+usedTargets().map(function(t){return '<button class="chip" data-act="pickTarget" data-v="'+esc(t)+'">'+esc(t)+'</button>'}).join('')+'</div>'+
    '<label>工事内容</label><input data-k="title" value="'+esc(b.title)+'" placeholder="例：トイレ改修工事">'+
    '<label>日付</label><input type="date" data-k="date" value="'+esc(b.date)+'"><div class="dsp" id="dsp">'+fmtDate(b.date)+'</div>'+
    '<label>備考</label><textarea data-k="memo" rows="2">'+esc(b.memo)+'</textarea></div>'+
-   '<h3>見積業者（A4の右側に列で並びます）</h3><div class="card">'+
-   b.vendors.map(function(v,i){return '<div class="vrow" data-vid="'+v.id+'"><span class="no">'+(i+1)+'</span><input data-vn="'+v.id+'" value="'+esc(v.name)+'" placeholder="業者名"><button class="ib del" data-act="delVendor">削除</button></div>'}).join('')+
-   (b.vendors.length<6?'<button class="btn" data-act="addVendor" style="width:100%">＋ 業者の列を追加</button>':'<div class="note">業者は6社までです</div>')+
-   '<div class="note">金額はすべて税込で入力します（消費税の計算はしません）。</div></div>'+
+   '<div class="note" style="margin:8px 2px">金額はすべて税込で入力します。見積の業者は、項目ごとに登録します（A4の右側に並びます）。</div>'+
    '<h3>工事明細</h3><div id="items">'+b.items.map(function(it,i){return itemHTML(it,i,b,c)}).join('')+'</div>'+
    '<button class="btn big" data-act="addItem">＋ 工事項目を追加</button>'+
    '<h3>小計・総額</h3><div class="card tw" id="totals">'+totalsHTML(b,c)+'</div>'+
@@ -352,41 +344,46 @@ function renderEdit(){
   $('#main').innerHTML=h;fillLists();
 }
 function updateCalc(){
-  var b=cur();if(!b)return;var c=calc(b,rate());
+  var b=cur();if(!b)return;var c=calc(b);
   document.querySelectorAll('.item').forEach(function(el,i){var o=el.querySelector('.est-out');if(o&&c.rows[i])o.textContent=money(c.rows[i].est)});
   var t=$('#totals');if(t)t.innerHTML=totalsHTML(b,c);
 }
 function onField(e){
   var t=e.target,b=cur();if(!b||view!=='edit')return;
-  if(t.dataset.k){var k=t.dataset.k;b[k]=t.type==='checkbox'?t.checked:t.value;if(k==='date'){var d=$('#dsp');if(d)d.textContent=fmtDate(t.value)}updateCalc();touch();return}
-  if(t.dataset.vn){var v=b.vendors.find(function(x){return x.id===t.dataset.vn});if(v){v.name=t.value;document.querySelectorAll('[data-vl="'+v.id+'"]').forEach(function(s){s.textContent=v.name||'業者'});fillLists();touch()}return}
+  if(t.dataset.k){var k=t.dataset.k;b[k]=t.value;if(k==='date'){var d=$('#dsp');if(d)d.textContent=fmtDate(t.value)}touch();return}
   var el=t.closest('.item');if(!el)return;
   var it=b.items.find(function(x){return x.id===el.dataset.id});if(!it)return;
-  if(t.dataset.f)it[t.dataset.f]=t.value;else if(t.dataset.q){it.est=it.est||{};it.est[t.dataset.q]=t.value}
+  var qr=t.closest('.qrow');
+  if(qr){var q=it.quotes.find(function(x){return x.id===qr.dataset.qid});if(q){if(t.hasAttribute('data-qv'))q.vendor=t.value;else if(t.hasAttribute('data-qa'))q.amount=t.value}}
+  else if(t.dataset.f)it[t.dataset.f]=t.value;
   updateCalc();touch();
 }
 
 /* ---------- A4プレビュー・書き出し ---------- */
 function sheetHTML(b,c){
-  var nV=b.vendors.length,span=7+nV;
+  var nS=c.slots,span=8+2*nS;
   function n(v){return v==null?'':Number(v).toLocaleString('ja-JP')}
-  var h='<div class="sheet" id="sheet"><h2>予算書（概算・見積・最終）</h2><table><tr><td class="l">店舗名</td><td colspan="3">'+esc(b.target)+'</td><td class="l">日付</td><td class="c" colspan="'+(span-4)+'">'+fmtDate(b.date)+'</td></tr><tr><td class="l">工事内容</td><td colspan="'+(span-1)+'">'+esc(b.title)+'</td></tr><tr><td class="l">備考</td><td colspan="'+(span-1)+'" style="white-space:pre-wrap">'+esc(b.memo)+'</td></tr></table><div class="gap"></div>';
-  h+='<table><tr><th rowspan="2" style="width:105px">工事分類</th><th rowspan="2">内容</th><th rowspan="2" style="width:55px">数量</th><th rowspan="2" style="width:45px">単位</th><th rowspan="2" style="width:85px">単価</th><th rowspan="2" style="width:100px">金額概算</th>'+(nV?'<th colspan="'+nV+'">見積金額（業者名）</th>':'')+'<th colspan="2">最終金額</th></tr><tr>'+b.vendors.map(function(v){return '<th>'+esc(v.name)+'</th>'}).join('')+'<th>金額</th><th>業者名</th></tr>';
-  b.items.forEach(function(it,i){var r=c.rows[i];h+='<tr><td>'+esc(it.cat)+'</td><td>'+esc(it.detail)+'</td><td class="n">'+esc(it.qty)+'</td><td class="c">'+esc(it.unit)+'</td><td class="n">'+n(num(it.price))+'</td><td class="n">'+n(r.est)+'</td>'+r.quotes.map(function(x){return '<td class="n">'+n(x)+'</td>'}).join('')+'<td class="n">'+n(r.final)+'</td><td>'+esc(it.fvendor)+'</td></tr>'});
-  function tr(lbl,o){return '<tr class="tot"><td colspan="5" class="c">'+lbl+'</td><td class="n">'+n(o.est)+'</td>'+o.quotes.map(function(x){return '<td class="n">'+n(x)+'</td>'}).join('')+'<td class="n">'+n(o.final)+'</td><td></td></tr>'}
-  h+=tr('小計',c.sub);if(b.tax)h+=tr('消費税（'+rate()+'%）',c.tax);h+=tr(b.tax?'総額（税込）':'総額',c.total);
+  var h='<div class="sheet" id="sheet"><h2>予算書（概算・見積・最終）</h2><table><tr><td class="l">店舗名</td><td colspan="3">'+esc(b.target)+'</td><td class="l">日付</td><td class="c" colspan="'+(span-5)+'">'+fmtDate(b.date)+'</td></tr><tr><td class="l">工事内容</td><td colspan="'+(span-1)+'">'+esc(b.title)+'</td></tr><tr><td class="l">備考</td><td colspan="'+(span-1)+'" style="white-space:pre-wrap">'+esc(b.memo)+'</td></tr></table><div class="gap"></div>';
+  h+='<table><tr><th rowspan="2" style="width:105px">工事分類</th><th rowspan="2">内容</th><th rowspan="2" style="width:55px">数量</th><th rowspan="2" style="width:45px">単位</th><th rowspan="2" style="width:80px">単価</th><th rowspan="2" style="width:95px">金額概算</th><th colspan="'+(2*nS)+'">見積金額</th><th colspan="2">最終金額</th></tr><tr>';
+  for(var k=0;k<nS;k++)h+='<th>業者名</th><th>金額</th>';
+  h+='<th>金額</th><th>業者名</th></tr>';
+  b.items.forEach(function(it,i){var r=c.rows[i];h+='<tr><td>'+esc(it.cat)+'</td><td>'+esc(it.detail)+'</td><td class="n">'+esc(it.qty)+'</td><td class="c">'+esc(it.unit)+'</td><td class="n">'+n(num(it.price))+'</td><td class="n">'+n(r.est)+'</td>';
+    for(var k2=0;k2<nS;k2++){var q=(it.quotes||[])[k2];h+='<td>'+esc(q?q.vendor:'')+'</td><td class="n">'+n(r.quotes[k2])+'</td>'}
+    h+='<td class="n">'+n(r.final)+'</td><td>'+esc(it.fvendor)+'</td></tr>'});
+  function tr(lbl,o){return '<tr class="tot"><td colspan="5" class="c">'+lbl+'</td><td class="n">'+n(o.est)+'</td><td colspan="'+(2*nS)+'"></td><td class="n">'+n(o.final)+'</td><td></td></tr>'}
+  h+=tr('小計',c.sub)+tr('総額',c.total);
   return h+'</table></div>';
 }
 function showPreview(){
-  var b=cur(),c=calc(b,rate());
+  var b=cur(),c=calc(b);
   panel('<div style="font-weight:700;margin-bottom:6px">A4横プレビュー（Excelの見た目の目安）</div><div class="pvbox" id="pvb">'+sheetHTML(b,c)+'</div><div class="note" style="margin-top:6px">実際のExcelは、A4横・1ページ幅に収まる設定で出力されます。</div>',true);
   var box=$('#pvb'),sh=$('#sheet');var sc=Math.min(1,(box.clientWidth-16)/1123);
   sh.style.transform='scale('+sc+')';box.style.height=(sh.offsetHeight*sc+16)+'px';
 }
 function fileName(b){return '予算書_'+(b.target||'無題').replace(/[\\\/:*?"<>|]/g,'')+'_'+(b.date||today()).replace(/-/g,'')+'.xlsx'}
 function doXlsx(){
-  var b=cur(),c=calc(b,rate()),bytes;
-  try{bytes=buildXlsx(b,c,rate(),fmtDate)}catch(e){toast('Excelの作成に失敗しました');return}
+  var b=cur(),c=calc(b),bytes;
+  try{bytes=buildXlsx(b,c,fmtDate)}catch(e){toast('Excelの作成に失敗しました');return}
   try{
     var blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
     var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fileName(b);document.body.appendChild(a);a.click();
@@ -395,19 +392,21 @@ function doXlsx(){
   toast('Excelを書き出しました（'+fileName(b)+'）');
 }
 function tsv(b,c){
-  var nV=b.vendors.length,L=[];
-  L.push(['予算書（概算・見積・最終）'].join('\t'));
+  var nS=c.slots,L=[];
+  L.push('予算書（概算・見積・最終）');
   L.push(['店舗名',b.target,'','','日付',fmtDate(b.date)].join('\t'));
   L.push(['工事内容',b.title].join('\t'));
   L.push(['備考',String(b.memo||'').replace(/\s*\n\s*/g,' ')].join('\t'));L.push('');
-  L.push(['工事分類','内容','数量','単位','単価','金額概算'].concat(b.vendors.map(function(v){return '見積 '+v.name}),['最終金額','最終 業者名']).join('\t'));
-  b.items.forEach(function(it,i){var r=c.rows[i];L.push([it.cat,it.detail,it.qty,it.unit,it.price,r.est==null?'':r.est].concat(r.quotes.map(function(x){return x==null?'':x}),[r.final==null?'':r.final,it.fvendor]).join('\t'))});
-  function tr(l,o){return [l,'','','','',o.est].concat(o.quotes,[o.final,'']).join('\t')}
-  L.push(tr('小計',c.sub));if(b.tax)L.push(tr('消費税（'+rate()+'%）',c.tax));L.push(tr(b.tax?'総額（税込）':'総額',c.total));
+  var hd=['工事分類','内容','数量','単位','単価','金額概算'];for(var k=0;k<nS;k++)hd.push('見積'+(k+1)+' 業者名','見積'+(k+1)+' 金額');hd.push('最終金額','最終 業者名');L.push(hd.join('\t'));
+  b.items.forEach(function(it,i){var r=c.rows[i],a=[it.cat,it.detail,it.qty,it.unit,it.price,r.est==null?'':r.est];
+    for(var k2=0;k2<nS;k2++){var q=(it.quotes||[])[k2];a.push(q?q.vendor:'',r.quotes[k2]==null?'':r.quotes[k2])}
+    a.push(r.final==null?'':r.final,it.fvendor);L.push(a.join('\t'))});
+  function tr(l,o){var a=[l,'','','','',o.est];for(var k3=0;k3<nS;k3++)a.push('','');a.push(o.final,'');return a.join('\t')}
+  L.push(tr('小計',c.sub));L.push(tr('総額',c.total));
   return L.join('\n');
 }
 function doCopy(){
-  var b=cur(),txt=tsv(b,calc(b,rate()));
+  var b=cur(),txt=tsv(b,calc(b));
   var done=function(){toast('コピーしました。Excelに貼り付けてください')};
   var fb=function(){var ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();var ok=false;try{ok=document.execCommand('copy')}catch(e){}ta.remove();ok?done():toast('コピーできませんでした')};
   if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done,fb);else fb();
@@ -448,7 +447,7 @@ document.addEventListener('change',function(e){
   var rd=new FileReader();rd.onload=function(){
     var j;try{j=JSON.parse(rd.result)}catch(x){toast('ファイルを読み込めません');return}
     if(!j||j.app!=='予算書作成'||!j.data||!Array.isArray(j.data.budgets)){toast('予算書作成のバックアップではありません');return}
-    ask('バックアップ（'+fmtDate((j.saved||'').slice(0,10))+'保存、予算書 '+j.data.budgets.length+' 件）で、今のデータ（'+S.budgets.length+' 件）を置き換えます。','復元する',false).then(function(ok){if(!ok)return;S=j.data;S.settings=Object.assign({theme:'white',cats:DEF_CATS.slice(),taxRate:10,tax:false},S.settings||{});S.budgets.forEach(function(b){b.tax=false});persist();applyTheme();toast('復元しました');renderSettings()})};
+    ask('バックアップ（'+fmtDate((j.saved||'').slice(0,10))+'保存、予算書 '+j.data.budgets.length+' 件）で、今のデータ（'+S.budgets.length+' 件）を置き換えます。','復元する',false).then(function(ok){if(!ok)return;S=j.data;S.settings=Object.assign({theme:'white',cats:DEF_CATS.slice(),taxRate:10,tax:false},S.settings||{});S.budgets.forEach(migrate);persist();applyTheme();toast('復元しました');renderSettings()})};
   rd.readAsText(f);
 });
 
@@ -459,16 +458,16 @@ document.addEventListener('click',function(e){
   switch(a){
     case 'open':go('edit',el.dataset.id);break;
     case 'pickTarget':b.target=el.dataset.v;touch();renderEdit();break;
-    case 'addVendor':b.vendors.push({id:uid(),name:''});touch();renderEdit();break;
-    case 'delVendor':{var vid=el.closest('.vrow').dataset.vid,v=b.vendors.find(function(x){return x.id===vid});
-      ask('業者「'+(v.name||'名前なし')+'」の列を削除します。この業者の見積金額も消えます。').then(function(ok){if(!ok)return;b.vendors=b.vendors.filter(function(x){return x.id!==vid});b.items.forEach(function(i){delete i.est[vid]});touch();renderEdit()});break}
+    case 'addQuote':item.quotes.push({id:uid(),vendor:'',amount:''});touch();renderEdit();{var qe=document.querySelector('.item[data-id="'+item.id+'"] .qrow:last-of-type [data-qv]');if(qe)qe.focus()}break;
+    case 'delQuote':{var qid=el.closest('.qrow').dataset.qid;item.quotes=item.quotes.filter(function(x){return x.id!==qid});touch();renderEdit();break}
+    case 'toFinal':{var q2=item.quotes.find(function(x){return x.id===el.closest('.qrow').dataset.qid});if(q2){item.final=q2.amount;item.fvendor=q2.vendor;touch();renderEdit();toast('最終金額に入れました')}break}
     case 'addItem':{var n=newItem(),last=b.items[b.items.length-1];if(last){n.cat=last.cat}b.items.push(n);touch();renderEdit();var els=document.querySelectorAll('.item');var lastEl=els[els.length-1];if(lastEl){lastEl.scrollIntoView({block:'center'});var f=lastEl.querySelector('[data-f=detail]');if(f)f.focus()}break}
     case 'up':case 'down':{var i=b.items.indexOf(item),j=a==='up'?i-1:i+1;if(j<0||j>=b.items.length)break;b.items.splice(j,0,b.items.splice(i,1)[0]);touch();renderEdit();break}
     case 'delItem':ask('この工事項目を削除します。\n'+(item.detail||'（内容なし）')).then(function(ok){if(!ok)return;b.items=b.items.filter(function(x){return x!==item});if(!b.items.length)b.items.push(newItem());touch();renderEdit()});break;
     case 'preview':showPreview();break;
     case 'xlsx':doXlsx();break;
     case 'copy':doCopy();break;
-    case 'dup':{var cp=JSON.parse(JSON.stringify(b)),vm={};cp.id=uid();cp.title=(cp.title||'')+'（複製）';cp.vendors.forEach(function(v){var n=uid();vm[v.id]=n;v.id=n});cp.items.forEach(function(i){i.id=uid();var ne={};Object.keys(i.est).forEach(function(k){ne[vm[k]]=i.est[k]});i.est=ne});cp.created=cp.updated=new Date().toISOString();S.budgets.push(cp);curId=cp.id;persist();renderEdit();toast('複製しました');break}
+    case 'dup':{var cp=JSON.parse(JSON.stringify(b));cp.id=uid();cp.title=(cp.title||'')+'（複製）';cp.items.forEach(function(i){i.id=uid();i.quotes.forEach(function(q){q.id=uid()})});cp.created=cp.updated=new Date().toISOString();S.budgets.push(cp);curId=cp.id;persist();renderEdit();toast('複製しました');break}
     case 'delBudget':ask('この予算書を削除します。元に戻せません。\n'+(b.target||'')+' '+(b.title||'')).then(function(ok){if(!ok)return;S.budgets=S.budgets.filter(function(x){return x.id!==b.id});persist();go('list',null)});break;
     case 'theme':S.settings.theme=el.dataset.v;applyTheme();persist();renderSettings();break;
     case 'catUp':{var i2=+el.dataset.i;if(i2>0){var c=S.settings.cats;c.splice(i2-1,0,c.splice(i2,1)[0]);persist();renderSettings()}break}
@@ -487,7 +486,7 @@ $('#gear').onclick=function(){go('settings')};
 
 /* ---------- 起動 ---------- */
 DB.load().then(function(d){
-  if(d&&d.budgets){S=d;S.settings=Object.assign({theme:'white',cats:DEF_CATS.slice(),taxRate:10,tax:false},S.settings||{});S.budgets.forEach(function(b){b.tax=false})}
+  if(d&&d.budgets){S=d;S.settings=Object.assign({theme:'white',cats:DEF_CATS.slice(),taxRate:10,tax:false},S.settings||{});S.budgets.forEach(migrate)}
   else{S.budgets=[]}
   applyTheme();fillLists();render();
 }).catch(function(){S.budgets=[];applyTheme();render()});
